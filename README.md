@@ -1,3 +1,4 @@
+[![Flutter CI](https://github.com/xhenst/myportofolio_mobile/actions/workflows/main.yaml/badge.svg)](https://github.com/xhenst/myportofolio_mobile/actions/workflows/main.yaml)
 # MyPortfolio Mobile
 
 * **Nama:** Kayla Alifah Khairunisa
@@ -33,6 +34,7 @@ flutter pub get
 3. **Periksa kebersihan kode (*static analysis*):**
 ```bash
 flutter analyze
+flutter test
 
 ```
 
@@ -42,8 +44,8 @@ flutter analyze
 # Menjalankan pada perangkat/emulator default
 flutter run
 
-# Atau menjalankan melalui peramban Chrome
-flutter run -d chrome
+# Atau menjalankan melalui peramban Chrome dengan backend lokal
+flutter run -d chrome --dart-define=API_BASE_URL=[http://127.0.0.1:8000](http://127.0.0.1:8000)
 
 ```
 
@@ -63,6 +65,12 @@ flutter run -d chrome
   * Mengimplementasikan navigasi berbasis *drawer* (`LeftDrawer`) dan kartu aksi pada halaman utama menuju halaman formulir *Project* dan *Experience*.
   * Membuat halaman formulir baru `ExperienceFormPage` (`lib/screens/experience_form.dart`) dengan 7 atribut lengkap sesuai model *Experience* (termasuk *dropdown*, *date picker*, *radio group*, validasi format URL, dan validasi urutan tanggal) serta ringkasan hasil input dalam `AlertDialog`.
 
+- **Minggu 3 (Tugas 9):**
+  - Membuat model `Experience` (`lib/models/experience.dart`) dengan anotasi `@JsonSerializable(fieldRename: FieldRename.snake)` dan `@JsonKey(includeToJson: false)` pada `id`, serta menghasilkan kode serialisasi melalui `build_runner` sambil mengabaikan `*.g.dart` pada `.gitignore`.
+  - Memperluas `ApiClient` (`lib/services/api_client.dart`) dengan metode publik `getExperiences()` (`GET /api/v1/experiences/`) dan terautentikasi `createExperience()` (`POST /api/v1/experiences/` dengan header `Authorization: Token <key>`).
+  - Membangun `ExperienceListScreen` (`FutureBuilder` di `initState()`, `RefreshIndicator`, penanganan *loading*, *error* + *Retry*, dan *empty state*) serta `ExperienceDetailScreen` untuk menampilkan detail seluruh atribut *Experience*, lalu menghubungkannya ke `LeftDrawer` dan `ItemCard`.
+  - Melakukan *refactoring* pada `ExperienceFormPage` (`lib/screens/experience_form.dart`) agar dilindungi `ensureLoggedIn(context)`, mengirim data ke REST API dengan penanganan `ApiException` (termasuk status `401`), dan menyegarkan daftar setelah berhasil disimpan.
+  - Mengonfigurasi CI/CD GitHub Actions (`.github/workflows/main.yaml`) menggunakan `very_good_workflows` beserta pengunggahan artefak `app-release-apk` dan menambahkan *badge* status CI di bagian atas `README.md`.
 ---
 
 ## Tugas 7
@@ -221,9 +229,60 @@ Flutter mengelola perpindahan antar-layar menggunakan struktur data tumpukan (*n
 * **Alasan Jenis Input/Keyboard Saja Belum Cukup:** Mengatur `keyboardType: TextInputType.url` hanya menyesuaikan tampilan tombol pada papan ketik virtual untuk memudahkan pengetikan, tetapi **tidak** membatasi isi data yang masuk—pengguna tetap bisa membiarkan kolom kosong, memasukkan spasi saja, atau menempel (*paste*) teks dengan format yang keliru. Oleh karena itu, fungsi `validator` di level aplikasi tetap diperlukan untuk memastikan validitas data sebelum ditampilkan atau diproses lebih lanjut.
 
 ---
+
+## Tugas 9
+
+### 1. Mengapa kita menggunakan `@JsonSerializable(fieldRename: FieldRename.snake)` dan `@JsonKey(includeToJson: false)` alih-alih mengirim objek `Map<String, dynamic>` mentah langsung dari widget? Jelaskan satu bug yang dicegah atau dapat dicegah oleh pendekatan ini pada model bagianmu.
+
+- **Mengapa tidak mengirim `Map<String, dynamic>` mentah langsung dari widget?**
+  Mengirim `Map<String, dynamic>` secara manual di lapisan UI sangat rentan terhadap kesalahan penulisan nama *key*, ketidaksesuaian tipe data saat *compile-time*, serta pencampuran tanggung jawab (*tight coupling*) antara tampilan dan format kontrak API. Dengan `json_serializable` dan kelas model bertipe kuat (`Experience`), Dart menjamin *type-safety* di seluruh aplikasi serta memusatkan logika konversi JSON ke dalam berkas hasil generasi (`experience.g.dart`).
+- **Peran `@JsonSerializable(fieldRename: FieldRename.snake)`:**
+  Konvensi penamaan variabel di Dart menggunakan `camelCase` (`startedAt`, `endedAt`, `isOngoing`), sedangkan Python/Django REST Framework menggunakan `snake_case` (`started_at`, `ended_at`, `is_ongoing`). Anotasi `FieldRename.snake` secara otomatis memetakan kedua konvensi tersebut saat proses deserialisasi (`fromJson`) maupun serialisasi (`toJson`) tanpa perlu menulis pemetaan string manual.
+- **Peran `@JsonKey(includeToJson: false)` pada `id`:**
+  Atribut `id` dihasilkan secara otomatis oleh basis data Django dan bersifat *read-only* saat entri baru dibuat melalui `POST /api/v1/experiences/`. Dengan `includeToJson: false`, nilai `id` tetap dibaca ketika menerima respons `GET` (`fromJson`), tetapi dikecualikan dari *body* JSON ketika mengirim permintaan `POST` (`toJson`).
+- **Contoh bug yang dicegah pada model `Experience`:**
+  Jika mengirim `Map` mentah dari widget, sangat mudah terjadi *bug* pengiriman key `isOngoing` atau `startedAt` dalam format `camelCase` (atau salah ketik seperti `is_on_going`) sehingga DRF mengabaikan nilai `is_ongoing: true` (kembali ke nilai bawaan `false`) atau menolak permintaan `POST` dengan status `400 Bad Request` karena field wajib `started_at` tidak dikenali. Selain itu, mengecualikan `id` mencegah pengiriman `"id": null` ke endpoint `POST` yang dapat memicu error validasi pada *serializer*.
+
+---
+
+### 2. Mengapa `Future` yang diteruskan ke `FutureBuilder` harus diinisialisasi di dalam `initState()` alih-alih langsung di dalam `build()`, dan mengapa `ApiClient` sebaiknya melempar `ApiException` daripada mengembalikan `null` pada respons HTTP non-2xx?
+
+- **Mengapa `Future` diinisialisasi di `initState()` (dan diperbarui di `_reload()`) alih-alih langsung di dalam `build()`?**
+  Metode `build()` pada Flutter dapat dipanggil berulang kali setiap kali widget mengalami *rebuild* (misalnya akibat animasi, perubahan ukuran layar, kemunculan papan ketik virtual, atau pembaruan *state* widget induk). Jika pemanggilan jaringan seperti `context.read<ApiClient>().getExperiences()` diletakkan langsung di dalam `build()`, setiap *rebuild* akan memicu permintaan HTTP baru ke server dan mengembalikan `FutureBuilder` ke status `ConnectionState.waiting` (layar berkedip menjadi *loading* terus-menerus). Menginisialisasi `_experiencesFuture` di dalam `initState()` memastikan permintaan jaringan hanya dijalankan sekali saat layar pertama kali dibuat, dan hanya diulang secara eksplisit saat pengguna melakukan *pull-to-refresh* atau menekan tombol **Retry**.
+- **Mengapa `ApiClient` melempar `ApiException` daripada mengembalikan `null` pada respons HTTP non-2xx?**
+  Mengembalikan `null` menyamarkan penyebab kegagalan komunikasi dengan server sehingga lapisan UI tidak dapat membedakan apakah jaringan terputus, terjadi kesalahan validasi (`400 Bad Request`), atau token sesi telah kedaluwarsa (`401 Unauthorized`). Dengan melempar `ApiException` yang membawa informasi `statusCode` dan pesan error dari backend:
+  1. `FutureBuilder` pada `ExperienceListScreen` dapat menangkap kegagalan melalui `snapshot.hasError` dan menampilkan pesan error beserta tombol **Retry**.
+  2. Lapisan formulir (`ExperienceFormPage`) dapat memeriksa kondisi `e.statusCode == 401` secara spesifik untuk menghapus sesi lokal (`auth.logout()`) dan meminta pengguna login kembali melalui `ensureLoggedIn(context)`.
+
+---
+
+### 3. Bandingkan `SessionAuthentication` milik Django (dari Tutorial 04/07) dengan `TokenAuthentication` milik DRF (dari Tutorial 10). Mengapa `myportfolio_mobile` menggunakan `TokenAuthentication` sementara `SessionAuthentication` tetap diaktifkan pada backend Django?
+
+| Aspek | `SessionAuthentication` (Django Web) | `TokenAuthentication` (DRF Mobile) |
+| --- | --- | --- |
+| **Mekanisme Identitas** | Menyimpan data sesi di sisi server (*stateful*) dan mengirimkan `sessionid` melalui *HTTP Cookie* peramban. | Menghasilkan *string* token unik per pengguna yang disimpan di klien (`AuthState`) dan dikirim lewat *header* `Authorization: Token <key>`. |
+| **Proteksi CSRF** | Wajib menyertakan `csrftoken` pada setiap permintaan mutasi (`POST`, `PUT`, `DELETE`) karena peramban mengirim *cookie* secara otomatis. | Tidak memerlukan token CSRF karena *header* `Authorization` harus disisipkan secara eksplisit oleh kode klien, bukan dikirim otomatis oleh peramban. |
+| **Kesesuaian Platform** | Optimal untuk aplikasi web berbasis peramban yang mengelola siklus *cookie* dan formulir HTML secara bawaan. | Optimal untuk aplikasi *mobile* (Flutter) dan klien lintas platform yang *stateless* tanpa bergantung pada penyimpanan *cookie*. |
+
+- **Alasan `myportfolio_mobile` menggunakan `TokenAuthentication` sementara `SessionAuthentication` tetap aktif di backend:**
+  Aplikasi *mobile* Flutter berkomunikasi langsung dengan REST API secara *stateless* di luar lingkungan sesi web, sehingga pengiriman `Authorization: Token <key>` jauh lebih eksplisit, ringan, dan terbebas dari pengelolaan *cookie* maupun token CSRF. Sementara itu, `SessionAuthentication` tetap diaktifkan pada backend Django agar antarmuka web portofolio utama (dari Tutorial 04/07) dan panel administrasi Django (`/admin/`) tetap dapat digunakan seperti biasa melalui login berbasis sesi peramban.
+
+---
+
+### 4. Jelaskan peran job `build` (`very_good_workflows`) dan `build_apk` dalam pipeline `.github/workflows/main.yaml` milikmu (termasuk pemeriksaan apa saja yang dijalankan `very_good_workflows` di balik layar). Mengapa berkas `*.g.dart` dimasukkan ke `.gitignore` meskipun CI membutuhkannya untuk menganalisis dan membangun aplikasi?
+
+- **Peran Job `build` (`very_good_workflows`):**
+  Job ini menjalankan rangkaian *Continuous Integration* standar setiap kali terjadi *push* atau *pull request* ke cabang `main` untuk menjaga kualitas kode. Di balik layar, `very_good_workflows` mengunduh dependensi (`flutter pub get`), memeriksa konsistensi format kode (`dart format --output=none --set-exit-if-changed .`), menjalankan analisis statis dan aturan linter ketat (`flutter analyze`), serta mengeksekusi seluruh unit dan widget test (`flutter test`) beserta pemeriksaan cakupan pengujian (*code coverage*).
+- **Peran Job `build_apk`:**
+  Job ini dijalankan setelah tahap pengujian lulus (`needs: build_and_test`) untuk memverifikasi bahwa kode aplikasi dapat dikompilasi menjadi paket Android siap rilis (`flutter build apk --release`), kemudian mengunggah berkas `app-release.apk` sebagai artefak (`app-release-apk`) agar dapat diunduh dan diuji langsung pada perangkat Android.
+- **Mengapa berkas `*.g.dart` dimasukkan ke `.gitignore` meskipun CI membutuhkannya?**
+  Berkas `*.g.dart` merupakan kode hasil *code generation* otomatis dari `build_runner`, bukan kode sumber yang ditulis secara manual. Memasukkannya ke dalam `.gitignore` mencegah riwayat Git dipenuhi perubahan berulang (*noisy diffs*) serta menghindari *merge conflict* antar-anggota tim atau antar-*branch* pada berkas hasil generasi. Karena diabaikan oleh Git, *pipeline* CI yang berjalan di lingkungan bersih cukup mengeksekusi perintah `dart run build_runner build --delete-conflicting-outputs` sebelum tahapan analisis, pengujian, dan *build* APK sehingga berkas `*.g.dart` selalu terbangun segar dan selaras dengan definisi model terbaru.
+
+
+---
 ## AI Disclosure
 
-### Tugas 7: Elemen Dasar Flutter
+### Tugas 7
 
 #### 1. Tools yang Digunakan
 * **Google Gemini:** Digunakan sebagai alat bantu verifikasi kesesuaian implementasi terhadap *checklist* tugas, pengecekan *best practice* sintaks Dart/Flutter, serta validasi draf dokumentasi.
@@ -245,7 +304,7 @@ Flutter mengelola perpindahan antar-layar menggunakan struktur data tumpukan (*n
 
 ---
 
-### Tugas 8: Navigasi, Tata Letak, dan Formulir di Flutter
+### Tugas 8
 
 #### 1. Tools yang Digunakan
 * **Google Gemini:** Digunakan sebagai alat bantu verifikasi kesesuaian implementasi terhadap *checklist* tugas, pengecekan hasil analisis statis (`flutter analyze`) untuk API Flutter terbaru, serta review jawaban reflektif.
@@ -263,3 +322,25 @@ Flutter mengelola perpindahan antar-layar menggunakan struktur data tumpukan (*n
 #### 4. Analisis Kritis Keterbatasan AI & Perbaikan Manual
 * **Penyesuaian Widget `InputDecorator`:** Pada draf awal form, AI sempat menempatkan properti `enabled` langsung pada widget `InputDecorator` yang menimbulkan error kompilasi karena properti tersebut seharusnya berada di dalam `InputDecoration`. Saya memperbaiki penempatannya agar field *Waktu Berakhir* nonaktif secara visual saat status *On-going* dipilih.
 * **Generalisasi Widget Kartu (`menu_card.dart`):** AI awalnya menyarankan pembuatan berkas kartu terpisah (`experience_card.dart`) khusus untuk menu *Experience*. Saya memutuskan untuk tidak memisahkannya dan menggabungkan logika navigasi ke dalam satu widget `ItemCard` di `lib/widgets/menu_card.dart` agar menghindari duplikasi kode (*DRY*).
+
+---
+
+### Tugas 9
+#### 1. Tools yang Digunakan
+- **Google Gemini:** Digunakan sebagai alat bantu peninjauan arsitektur integrasi API, debugging konektivitas lokal, penyusunan alur CI/CD GitHub Actions, serta review jawaban reflektif.
+
+#### 2. Bagian Spesifik yang Dibantu & Strategi Prompting
+- **Strategi Prompting:** Menggunakan pendekatan *pattern-matching & iterative debugging*—saya merujuk pola implementasi fitur *Project* yang sudah ada (`api_client.dart`, `project_list_screen.dart`, `project_detail_screen.dart`), mengimplementasikan komponen *Experience* dan formulir terautentikasi, lalu menggunakan AI untuk menyelaraskan struktur kode, memperbaiki temuan bug saat pengujian, dan memvalidasi kelengkapan *checklist* tugas.
+- **Bagian yang Dibantu:**
+  - Penyelarasan metode `getExperiences()` dan `createExperience()` pada `ApiClient`, serta struktur `ExperienceListScreen` dan `ExperienceDetailScreen` agar konsisten dengan komponen *Project*.
+  - Integrasi `ensureLoggedIn(context)`, pengiriman `POST /api/v1/experiences/` dengan token `AuthState`, dan penanganan status `401` pada `ExperienceFormPage`.
+  - Diagnosis *typo* endpoint URL (`/api/v1/experiences/`) serta konfigurasi `API_BASE_URL` (`127.0.0.1:8000` vs `10.0.2.2:8000`) saat pengujian lintas platform (Chrome Web dan Android Emulator).
+
+#### 3. Log Prompting (Tugas 9)
+1. **Penyelarasan Struktur Layar & API Client:** Melampirkan kode `getProjects`, `ProjectListScreen`, dan `ProjectDetailScreen` untuk menyelaraskan struktur `ExperienceListScreen`, `ExperienceDetailScreen`, serta metode API *Experience*.
+2. **Refactoring Formulir Terautentikasi:** Melampirkan kode awal `ExperienceFormPage` dari Tugas 8 untuk diintegrasikan dengan autentikasi `AuthState`, pengiriman `POST`, penanganan error `ApiException` (`401`), dan navigasi otomatis ke daftar setelah berhasil disimpan.
+3. **Debugging Linter & Koneksi:** Memeriksa peringatan `use_build_context_synchronously` dari `flutter analyze` serta kendala `ClientException: Failed to fetch` saat pengujian lokal.
+
+#### 4. Analisis Kritis Keterbatasan AI & Perbaikan Manual
+- **Pemetaan Nilai *Category* ke Pilihan Backend Django:** Draf form sebelumnya menyimpan nilai label tampilan langsung (`"Full-Time"`, `"Part-Time"`), sedangkan serializer DRF mengharapkan nilai *slug* huruf kecil sesuai `EXPERIENCE_CHOICES` (`"full-time"`, `"part-time"`, dll.). Saya memetakan dropdown menggunakan `Map<String, String>` agar UI tetap menampilkan label yang rapi sementara payload JSON mengirim nilai *slug* yang valid ke server.
+- **Penanganan `BuildContext` Lintas Gap Asinkron:** Pada implementasi awal `_submitForm()`, pembacaan `context.read<AuthState>().token` setelah `await` memicu peringatan `use_build_context_synchronously` pada `flutter analyze`. Saya memindahkan pembacaan `token` ke sebelum pemanggilan asinkron serta menambahkan guard `if (!mounted) return;` sebelum memanggil `ensureLoggedIn(context)` di dalam blok penanganan error `401`.
