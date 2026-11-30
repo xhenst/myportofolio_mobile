@@ -3,6 +3,7 @@ import 'package:myportofolio_mobile/screens/experience_form.dart';
 import 'package:myportofolio_mobile/screens/menu.dart';
 import 'package:myportofolio_mobile/screens/project_form.dart';
 import 'package:myportofolio_mobile/screens/project_list_screen.dart';
+import 'package:myportofolio_mobile/screens/experience_list_screen.dart';
 import 'package:myportofolio_mobile/services/auth_state.dart';
 import 'package:myportofolio_mobile/widgets/auth_guard.dart';
 import 'package:provider/provider.dart';
@@ -32,6 +33,12 @@ class ItemCard extends StatelessWidget {
                 builder: (context) => const ProjectListScreen(),
               ),
             );
+          } else if(item.name == "Lihat Experience"){
+            navigator.push(
+              MaterialPageRoute(
+                builder: (context) => const ExperienceListScreen(),
+              ),
+            );
           } else if (item.name == "Tambah Proyek") {
             final ok = await ensureLoggedIn(context);
             if (!ok) return;
@@ -41,6 +48,8 @@ class ItemCard extends StatelessWidget {
               ),
             );
           } else if (item.name == "Tambah Experience") {
+            final ok = await ensureLoggedIn(context);
+            if(!ok) return;
             navigator.push(
               MaterialPageRoute(
                 builder: (context) => const ExperienceFormPage(),
